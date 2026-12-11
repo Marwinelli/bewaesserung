@@ -1,4 +1,31 @@
 <!DOCTYPE html>
+<script>
+// Anzeige der Werte (nachgetragen)
+function render(s){
+  S = s;
+  $('moist').textContent = s.sensorOk ? s.moisture : '?';
+  $('moistBar').style.width = (s.sensorOk ? s.moisture : 0) + '%';
+  const bp=$('bPump'); bp.textContent = s.pump ? 'Pumpe läuft' : 'Pumpe aus'; bp.className = 'badge' + (s.pump ? ' on' : '');
+  const bm=$('bMode'); bm.textContent = s.auto ? 'Automatik' : 'Manuell'; bm.className='badge';
+  const bs=$('bSys');
+  if(!s.sensorOk){ bs.textContent='Sensor-Fehler'; bs.className='badge warn'; }
+  else { bs.textContent = s.system ? 'System ein' : 'System aus'; bs.className = 'badge' + (s.system ? '' : ' warn'); }
+  $('swSys').checked = s.system;
+  $('swAuto').checked = s.auto;   $('swAuto').disabled = !s.system;
+  $('swPump').checked = !s.auto && s.manualPump; $('swPump').disabled = !s.system;
+  $('sysTxt').textContent = s.system ? 'Ein – Steuerung aktiv' : 'Aus – Pumpe gesperrt, Messung läuft weiter';
+  $('modeTxt').textContent = s.auto ? (s.watering ? 'Giesst gerade bis ' + s.stop + ' %' : 'Pumpe nach Feuchtigkeit') : 'Aus – Manuellbetrieb';
+  $('pumpTxt').textContent = s.auto ? 'Einschalten wechselt auf Manuell' : (s.manualPump ? 'Läuft bis du ausschaltest' : 'Manuell – Pumpe aus');
+  if(document.activeElement !== $('rStart')) $('rStart').value = s.start;
+  if(document.activeElement !== $('rStop'))  $('rStop').value  = s.stop;
+  $('startVal').textContent = $('rStart').value + ' %';
+  $('stopVal').textContent  = $('rStop').value + ' %';
+  if(document.activeElement !== $('nMax'))   $('nMax').value   = s.maxRun;
+  if(document.activeElement !== $('nPause')) $('nPause').value = s.pause;
+  $('raw').textContent = s.raw; $('dry').textContent = s.dry; $('wet').textContent = s.wet;
+  drawChart();
+}
+</script>
 <html lang="de">
 <head>
 <meta charset="utf-8">
