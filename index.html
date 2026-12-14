@@ -276,3 +276,91 @@ drawChart();
 </script>
 </body>
 </html>
+
+<script>
+// ===== Ergänzung: Live-Linie im Graphen =====
+// Jeder neue Messwert (alle 5 s) wird hier gesammelt (höchstens alle 30 s ein Punkt)
+// und im Browser gespeichert. So zeichnet der Graph sofort eine Linie,
+// auch wenn der ESP32 gerade neu gestartet ist und noch keinen 5-Minuten-Verlauf hat.
+var liveReihe = [], letzteUptime = null, letzteFrischeMs = 0;
+try { liveReihe = JSON.parse(localStorage.getItem('bewaesserung_live') || '[]'); } catch (e) { liveReihe = []; }
+var renderAlt = render;
+render = function (s) {
+  // nur echte, neue Messwerte aufnehmen (gespeicherte alte Nachricht hat dieselbe uptime)
+  if (s && letzteUptime !== null && s.uptime !== letzteUptime) letzteFrischeMs = Date.now();
+  if (s) letzteUptime = s.uptime;
+  if (s && s.sensorOk && Date.now() - letzteFrischeMs < 20000) {
+    const t = Date.now();
+    if (!liveReihe.length || t - liveReihe[liveReihe.length - 1][0] >= 30000) {
+      liveReihe.push([t, s.moisture]);
+      liveReihe = liveReihe.filter(p => t - p[0] < 24 * 3600 * 1000);
+      try { localStorage.setItem('bewaesserung_live', JSON.stringify(liveReihe)); } catch (e) {}
+    }
+  }
+  renderAlt(s);
+};
+
+drawChart = function () {
+  const c = $('chart'), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const L = 38, R = 14, T = 10, B = 26, pw = w - L - R, ph = h - T - B, span = 24 * 3600;
+  const X = age => L + pw * (1 - age / span), Y = v => T + ph * (1 - v / 100);
+  g.font = '11px system-ui,sans-serif'; g.fillStyle = '#6b7a70'; g.strokeStyle = '#e2e8e3'; g.lineWidth = 1;
+  for (let v = 0; v <= 100; v += 25) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + pw, Y(v)); g.stroke(); g.textAlign = 'right'; g.fillText(v + '%', L - 6, Y(v) + 4); }
+  g.textAlign = 'center';
+  for (let hh = 24; hh >= 0; hh -= 6) { g.fillText(hh ? '-' + hh + ' h' : 'jetzt', X(hh * 3600), h - 8); }
+  g.save(); g.beginPath(); g.rect(L, T, pw + R, ph); g.clip();
+
+  const jetzt = Date.now();
+  const frisch = jetzt - letzteFrischeMs < 20000;
+  // Zeitpunkte als "Sekunden her"
+  const punkte = [];            // [alterSek, wert] alt -> neu
+  let neuesterVerlauf = Infinity, aeltesterVerlauf = -Infinity;
+  if (H && H.m) {
+    const n = H.m.length, iv = H.interval;
+    const extra = (S && H.uptime != null && S.uptime >= H.uptime) ? (S.uptime - H.uptime) : 0;
+    const ageOf = i => (n - 1 - i) * iv + H.age + extra;
+    g.fillStyle = '#d9ecff';
+    for (let i = 0; i < n; i++) { if (H.p[i]) { const a = ageOf(i); g.fillRect(X(a + iv), T, Math.max(1, X(a) - X(a + iv)), ph); } }
+    for (let i = 0; i < n; i++) {
+      if (H.m[i] >= 0) { const a = ageOf(i) + iv / 2; punkte.push([a, H.m[i], iv * 1.6]); neuesterVerlauf = Math.min(neuesterVerlauf, a); aeltesterVerlauf = Math.max(aeltesterVerlauf, a); }
+    }
+  }
+  // Live-Punkte, wo es keinen Verlauf vom ESP32 gibt (neuer als der letzte oder älter als der erste Verlaufspunkt)
+  for (const [t, v] of liveReihe) {
+    const a = (jetzt - t) / 1000;
+    if (a >= 0 && a < span && (a < neuesterVerlauf - 1 || a > aeltesterVerlauf + 200)) punkte.push([a, v, 120]);
+  }
+  if (frisch && S && S.sensorOk) punkte.push([0, S.moisture, 120]);
+  punkte.sort((p, q) => q[0] - p[0]);
+
+  // Schwellen
+  if (S) {
+    g.setLineDash([5, 4]); g.lineWidth = 1.5;
+    g.strokeStyle = '#c4543a'; g.beginPath(); g.moveTo(L, Y(S.start)); g.lineTo(L + pw, Y(S.start)); g.stroke();
+    g.strokeStyle = '#2f78c4'; g.beginPath(); g.moveTo(L, Y(S.stop)); g.lineTo(L + pw, Y(S.stop)); g.stroke();
+    g.setLineDash([]);
+  }
+  // Kurve: Punkte verbinden; bei Lücken (z. B. ESP32 war aus) neu ansetzen
+  g.strokeStyle = '#2f8f5b'; g.lineWidth = 2.5; g.lineJoin = 'round'; g.beginPath();
+  let vorher = null;
+  for (const p of punkte) {
+    const x = X(p[0]), y = Y(p[1]);
+    if (vorher && vorher[0] - p[0] <= Math.max(vorher[2], p[2]) + 60) g.lineTo(x, y); else g.moveTo(x, y);
+    vorher = p;
+  }
+  g.stroke();
+  // einzelne Punkte sichtbar machen
+  g.fillStyle = '#2f8f5b';
+  if (punkte.length === 1) { g.beginPath(); g.arc(X(punkte[0][0]), Y(punkte[0][1]), 3, 0, 7); g.fill(); }
+  if (frisch && S && S.sensorOk) { g.beginPath(); g.arc(X(0), Y(S.moisture), 4, 0, 7); g.fill(); }
+  g.restore();
+  if (!punkte.length) {
+    g.fillStyle = '#6b7a70';
+    g.fillText(espOnline ? 'Noch keine Messwerte – die Linie beginnt in einigen Sekunden' : 'Keine Messwerte – ESP32 ist offline', L + pw / 2, T + ph / 2);
+  }
+};
+setInterval(drawChart, 30000);
+drawChart();
+</script>
