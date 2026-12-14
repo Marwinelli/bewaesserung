@@ -1,31 +1,4 @@
 <!DOCTYPE html>
-<script>
-// Anzeige der Werte (nachgetragen)
-function render(s){
-  S = s;
-  $('moist').textContent = s.sensorOk ? s.moisture : '?';
-  $('moistBar').style.width = (s.sensorOk ? s.moisture : 0) + '%';
-  const bp=$('bPump'); bp.textContent = s.pump ? 'Pumpe läuft' : 'Pumpe aus'; bp.className = 'badge' + (s.pump ? ' on' : '');
-  const bm=$('bMode'); bm.textContent = s.auto ? 'Automatik' : 'Manuell'; bm.className='badge';
-  const bs=$('bSys');
-  if(!s.sensorOk){ bs.textContent='Sensor-Fehler'; bs.className='badge warn'; }
-  else { bs.textContent = s.system ? 'System ein' : 'System aus'; bs.className = 'badge' + (s.system ? '' : ' warn'); }
-  $('swSys').checked = s.system;
-  $('swAuto').checked = s.auto;   $('swAuto').disabled = !s.system;
-  $('swPump').checked = !s.auto && s.manualPump; $('swPump').disabled = !s.system;
-  $('sysTxt').textContent = s.system ? 'Ein – Steuerung aktiv' : 'Aus – Pumpe gesperrt, Messung läuft weiter';
-  $('modeTxt').textContent = s.auto ? (s.watering ? 'Giesst gerade bis ' + s.stop + ' %' : 'Pumpe nach Feuchtigkeit') : 'Aus – Manuellbetrieb';
-  $('pumpTxt').textContent = s.auto ? 'Einschalten wechselt auf Manuell' : (s.manualPump ? 'Läuft bis du ausschaltest' : 'Manuell – Pumpe aus');
-  if(document.activeElement !== $('rStart')) $('rStart').value = s.start;
-  if(document.activeElement !== $('rStop'))  $('rStop').value  = s.stop;
-  $('startVal').textContent = $('rStart').value + ' %';
-  $('stopVal').textContent  = $('rStop').value + ' %';
-  if(document.activeElement !== $('nMax'))   $('nMax').value   = s.maxRun;
-  if(document.activeElement !== $('nPause')) $('nPause').value = s.pause;
-  $('raw').textContent = s.raw; $('dry').textContent = s.dry; $('wet').textContent = s.wet;
-  drawChart();
-}
-</script>
 <html lang="de">
 <head>
 <meta charset="utf-8">
@@ -175,10 +148,26 @@ let S = null, H = null, busy = false;
 function toast(t){ const e=$('toast'); e.textContent=t; e.classList.add('show'); clearTimeout(e._t); e._t=setTimeout(()=>e.classList.remove('show'),1800); }
 
 let client = null, espOnline = false, letzterStatus = 0;
+// Live-Linie: jeder neue Messwert (höchstens alle 30 s ein Punkt), im Browser gespeichert
+let liveReihe = [], letzteUptime = null, letzteFrischeMs = 0;
+try { liveReihe = JSON.parse(localStorage.getItem('bewaesserung_live') || '[]'); } catch (e) { liveReihe = []; }
+
+function liveAufzeichnen(s){
+  // eine gespeicherte (alte) Nachricht hat dieselbe uptime -> nur echte neue Werte nehmen
+  if (letzteUptime !== null && s.uptime !== letzteUptime) letzteFrischeMs = Date.now();
+  letzteUptime = s.uptime;
+  if (!s.sensorOk || Date.now() - letzteFrischeMs > 20000) return;
+  const t = Date.now();
+  if (!liveReihe.length || t - liveReihe[liveReihe.length - 1][0] >= 30000) {
+    liveReihe.push([t, s.moisture]);
+    liveReihe = liveReihe.filter(p => t - p[0] < 24 * 3600 * 1000);
+    try { localStorage.setItem('bewaesserung_live', JSON.stringify(liveReihe)); } catch (e) {}
+  }
+}
 
 function verbindung(){
   const ok = client && client.connected;
-  const frisch = Date.now() - letzterStatus < 20000;
+  const frisch = Date.now() - letzteFrischeMs < 20000;
   if(ok && espOnline && frisch){ $('dot').className='dot ok'; $('connTxt').textContent='live'; }
   else if(ok){ $('dot').className='dot'; $('connTxt').textContent='ESP32 offline – letzte Werte'; }
   else { $('dot').className='dot'; $('connTxt').textContent='verbinde mit Cloud …'; }
@@ -205,6 +194,34 @@ function starteCloud(){
   });
 }
 
+function render(s){
+  S = s;
+  liveAufzeichnen(s);
+  $('moist').textContent = s.sensorOk ? s.moisture : '?';
+  $('moistBar').style.width = (s.sensorOk ? s.moisture : 0) + '%';
+  const bp=$('bPump'); bp.textContent = s.pump ? 'Pumpe läuft' : 'Pumpe aus'; bp.className = 'badge' + (s.pump ? ' on' : '');
+  const bm=$('bMode'); bm.textContent = s.auto ? 'Automatik' : 'Manuell'; bm.className='badge';
+  const bs=$('bSys');
+  if(!s.sensorOk){ bs.textContent='Sensor-Fehler'; bs.className='badge warn'; }
+  else { bs.textContent = s.system ? 'System ein' : 'System aus'; bs.className = 'badge' + (s.system ? '' : ' warn'); }
+
+  $('swSys').checked = s.system;
+  $('swAuto').checked = s.auto;   $('swAuto').disabled = !s.system;
+  $('swPump').checked = !s.auto && s.manualPump; $('swPump').disabled = !s.system;
+  $('sysTxt').textContent = s.system ? 'Ein – Steuerung aktiv' : 'Aus – Pumpe gesperrt, Messung läuft weiter';
+  $('modeTxt').textContent = s.auto ? (s.watering ? 'Giesst gerade bis ' + s.stop + ' %' : 'Pumpe nach Feuchtigkeit') : 'Aus – Manuellbetrieb';
+  $('pumpTxt').textContent = s.auto ? 'Einschalten wechselt auf Manuell' : (s.manualPump ? 'Läuft bis du ausschaltest' : 'Manuell – Pumpe aus');
+
+  if(document.activeElement !== $('rStart')) $('rStart').value = s.start;
+  if(document.activeElement !== $('rStop'))  $('rStop').value  = s.stop;
+  $('startVal').textContent = $('rStart').value + ' %';
+  $('stopVal').textContent  = $('rStop').value + ' %';
+  if(document.activeElement !== $('nMax'))   $('nMax').value   = s.maxRun;
+  if(document.activeElement !== $('nPause')) $('nPause').value = s.pause;
+  $('raw').textContent = s.raw; $('dry').textContent = s.dry; $('wet').textContent = s.wet;
+  drawChart();
+}
+
 async function api(params){
   if(!client || !client.connected){ toast('Keine Verbindung zur Cloud'); if(S) render(S); return false; }
   if(!espOnline){ toast('ESP32 ist offline'); if(S) render(S); return false; }
@@ -216,36 +233,69 @@ function drawChart(){
   const c=$('chart'), dpr=window.devicePixelRatio||1, w=c.clientWidth, h=c.clientHeight;
   if(c.width!==w*dpr||c.height!==h*dpr){ c.width=w*dpr; c.height=h*dpr; }
   const g=c.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
-  const L=38,R=10,T=10,B=26, pw=w-L-R, ph=h-T-B, span=24*3600;
+  const L=38,R=14,T=10,B=26, pw=w-L-R, ph=h-T-B, span=24*3600;
   const X = age => L + pw*(1-age/span), Y = v => T + ph*(1-v/100);
+  const jetzt = Date.now();
   g.font='11px system-ui,sans-serif'; g.fillStyle='#6b7a70'; g.strokeStyle='#e2e8e3'; g.lineWidth=1;
   for(let v=0; v<=100; v+=25){ g.beginPath(); g.moveTo(L,Y(v)); g.lineTo(L+pw,Y(v)); g.stroke(); g.textAlign='right'; g.fillText(v+'%', L-6, Y(v)+4); }
+
+  // Zeitachse mit Uhrzeiten: wandert mit der Zeit nach links (wie ein Band)
   g.textAlign='center';
-  for(let hh=24; hh>=0; hh-=6){ g.fillText(hh? '-'+hh+' h':'jetzt', X(hh*3600), h-8); }
-  if(!H) return;
-  g.save(); g.beginPath(); g.rect(L,T,pw,ph); g.clip();
-  const n=H.m.length, iv=H.interval, extra = (S && H.uptime!=null) ? Math.max(0, S.uptime - H.uptime) : 0, ageOf = i => (n-1-i)*iv + H.age + extra;
-  // Pumpen-Zeiten
-  g.fillStyle='#d9ecff';
-  for(let i=0;i<n;i++){ if(H.p[i]){ const a=ageOf(i); g.fillRect(X(a+iv), T, Math.max(1, X(a)-X(a+iv)), ph); } }
-  // Schwellen
-  if(S){
+  const schrittH = w < 520 ? 6 : 3;
+  const d = new Date(jetzt); d.setMinutes(0,0,0);
+  while (d.getHours() % schrittH) d.setHours(d.getHours()-1);
+  let rechtsFrei = true;
+  for (; jetzt - d.getTime() <= span*1000; d.setHours(d.getHours()-schrittH)) {
+    const x = X((jetzt - d.getTime())/1000);
+    if (x < L+12) continue;
+    g.strokeStyle='#eef2ef'; g.beginPath(); g.moveTo(x,T); g.lineTo(x,T+ph); g.stroke();
+    const txt = String(d.getHours()).padStart(2,'0') + ':00';
+    g.fillStyle = d.getHours()===0 ? '#1d2a22' : '#6b7a70';
+    g.fillText(d.getHours()===0 ? ['So','Mo','Di','Mi','Do','Fr','Sa'][d.getDay()]+' 00:00' : txt, x, h-8);
+    if (x > L+pw-45) rechtsFrei = false;
+  }
+  if (rechtsFrei) { g.fillStyle='#6b7a70'; g.textAlign='right'; g.fillText('jetzt', L+pw+R, h-8); g.textAlign='center'; }
+
+  g.save(); g.beginPath(); g.rect(L,T,pw+R,ph); g.clip();
+  const frisch = jetzt - letzteFrischeMs < 20000;
+  const punkte = [];   // [Sekunden her, Wert, max. Abstand zum Verbinden]
+  let neuester = Infinity, aeltester = -Infinity;
+  if (H && H.m) {
+    const n=H.m.length, iv=H.interval;
+    const extra = (S && H.uptime!=null && S.uptime>=H.uptime) ? (S.uptime-H.uptime) : 0;
+    const ageOf = i => (n-1-i)*iv + H.age + extra;
+    g.fillStyle='#d9ecff';   // Pumpen-Zeiten
+    for(let i=0;i<n;i++){ if(H.p[i]){ const a=ageOf(i); g.fillRect(X(a+iv), T, Math.max(1, X(a)-X(a+iv)), ph); } }
+    for(let i=0;i<n;i++){ if(H.m[i]>=0){ const a=ageOf(i)+iv/2; punkte.push([a, H.m[i], iv*1.6]); neuester=Math.min(neuester,a); aeltester=Math.max(aeltester,a); } }
+  }
+  // Live-Punkte dort, wo der ESP32 keinen Verlauf hat
+  for (const [t, v] of liveReihe) {
+    const a = (jetzt - t)/1000;
+    if (a >= 0 && a < span && (a < neuester-1 || a > aeltester+200)) punkte.push([a, v, 120]);
+  }
+  if (frisch && S && S.sensorOk) punkte.push([0, S.moisture, 120]);
+  punkte.sort((p,q) => q[0]-p[0]);
+
+  if(S){   // Schwellen
     g.setLineDash([5,4]); g.lineWidth=1.5;
     g.strokeStyle='#c4543a'; g.beginPath(); g.moveTo(L,Y(S.start)); g.lineTo(L+pw,Y(S.start)); g.stroke();
     g.strokeStyle='#2f78c4'; g.beginPath(); g.moveTo(L,Y(S.stop)); g.lineTo(L+pw,Y(S.stop)); g.stroke();
     g.setLineDash([]);
   }
-  // Kurve
-  const pts=[];
-  for(let i=0;i<n;i++) pts.push(H.m[i] < 0 ? null : [X(ageOf(i)+iv/2), Y(H.m[i])]);
-  if(S && S.sensorOk) pts.push([X(0), Y(S.moisture)]);
+  // Kurve; bei Lücken (ESP32 war aus) neu ansetzen
   g.strokeStyle='#2f8f5b'; g.lineWidth=2.5; g.lineJoin='round'; g.beginPath();
-  let pen=false;
-  for(const p of pts){ if(!p || p[0]<L){ pen=false; continue; } if(pen) g.lineTo(p[0],p[1]); else { g.moveTo(p[0],p[1]); pen=true; } }
+  let vorher=null;
+  for(const p of punkte){
+    const x=X(p[0]), y=Y(p[1]);
+    if (vorher && vorher[0]-p[0] <= Math.max(vorher[2],p[2])+60) g.lineTo(x,y); else g.moveTo(x,y);
+    vorher=p;
+  }
   g.stroke();
-  if(pts.length && pts[pts.length-1]){ const p=pts[pts.length-1]; g.fillStyle='#2f8f5b'; g.beginPath(); g.arc(p[0],p[1],4,0,7); g.fill(); }
+  g.fillStyle='#2f8f5b';
+  if (punkte.length===1) { g.beginPath(); g.arc(X(punkte[0][0]), Y(punkte[0][1]), 3, 0, 7); g.fill(); }
+  if (frisch && S && S.sensorOk) { g.beginPath(); g.arc(X(0), Y(S.moisture), 4, 0, 7); g.fill(); }
   g.restore();
-  if(!pts.some(p=>p)){ g.fillStyle='#6b7a70'; g.fillText('Noch keine Messwerte – der erste Punkt kommt nach ein paar Sekunden', L+pw/2, T+ph/2); }
+  if(!punkte.length){ g.fillStyle='#6b7a70'; g.textAlign='center'; g.fillText(espOnline ? 'Noch keine Messwerte – die Linie beginnt in einigen Sekunden' : 'Keine Messwerte – ESP32 ist offline', L+pw/2, T+ph/2); }
 }
 
 // ---- Bedienung ----
@@ -272,95 +322,8 @@ $('calWet').onclick = () => api({calib:'wet'}).then(ok => { if(ok) toast('Nass-W
 window.addEventListener('resize', drawChart);
 starteCloud();
 setInterval(verbindung, 5000);
+setInterval(drawChart, 30000);   // Zeitachse läuft mit
 drawChart();
 </script>
 </body>
 </html>
-
-<script>
-// ===== Ergänzung: Live-Linie im Graphen =====
-// Jeder neue Messwert (alle 5 s) wird hier gesammelt (höchstens alle 30 s ein Punkt)
-// und im Browser gespeichert. So zeichnet der Graph sofort eine Linie,
-// auch wenn der ESP32 gerade neu gestartet ist und noch keinen 5-Minuten-Verlauf hat.
-var liveReihe = [], letzteUptime = null, letzteFrischeMs = 0;
-try { liveReihe = JSON.parse(localStorage.getItem('bewaesserung_live') || '[]'); } catch (e) { liveReihe = []; }
-var renderAlt = render;
-render = function (s) {
-  // nur echte, neue Messwerte aufnehmen (gespeicherte alte Nachricht hat dieselbe uptime)
-  if (s && letzteUptime !== null && s.uptime !== letzteUptime) letzteFrischeMs = Date.now();
-  if (s) letzteUptime = s.uptime;
-  if (s && s.sensorOk && Date.now() - letzteFrischeMs < 20000) {
-    const t = Date.now();
-    if (!liveReihe.length || t - liveReihe[liveReihe.length - 1][0] >= 30000) {
-      liveReihe.push([t, s.moisture]);
-      liveReihe = liveReihe.filter(p => t - p[0] < 24 * 3600 * 1000);
-      try { localStorage.setItem('bewaesserung_live', JSON.stringify(liveReihe)); } catch (e) {}
-    }
-  }
-  renderAlt(s);
-};
-
-drawChart = function () {
-  const c = $('chart'), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
-  if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
-  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-  const L = 38, R = 14, T = 10, B = 26, pw = w - L - R, ph = h - T - B, span = 24 * 3600;
-  const X = age => L + pw * (1 - age / span), Y = v => T + ph * (1 - v / 100);
-  g.font = '11px system-ui,sans-serif'; g.fillStyle = '#6b7a70'; g.strokeStyle = '#e2e8e3'; g.lineWidth = 1;
-  for (let v = 0; v <= 100; v += 25) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + pw, Y(v)); g.stroke(); g.textAlign = 'right'; g.fillText(v + '%', L - 6, Y(v) + 4); }
-  g.textAlign = 'center';
-  for (let hh = 24; hh >= 0; hh -= 6) { g.fillText(hh ? '-' + hh + ' h' : 'jetzt', X(hh * 3600), h - 8); }
-  g.save(); g.beginPath(); g.rect(L, T, pw + R, ph); g.clip();
-
-  const jetzt = Date.now();
-  const frisch = jetzt - letzteFrischeMs < 20000;
-  // Zeitpunkte als "Sekunden her"
-  const punkte = [];            // [alterSek, wert] alt -> neu
-  let neuesterVerlauf = Infinity, aeltesterVerlauf = -Infinity;
-  if (H && H.m) {
-    const n = H.m.length, iv = H.interval;
-    const extra = (S && H.uptime != null && S.uptime >= H.uptime) ? (S.uptime - H.uptime) : 0;
-    const ageOf = i => (n - 1 - i) * iv + H.age + extra;
-    g.fillStyle = '#d9ecff';
-    for (let i = 0; i < n; i++) { if (H.p[i]) { const a = ageOf(i); g.fillRect(X(a + iv), T, Math.max(1, X(a) - X(a + iv)), ph); } }
-    for (let i = 0; i < n; i++) {
-      if (H.m[i] >= 0) { const a = ageOf(i) + iv / 2; punkte.push([a, H.m[i], iv * 1.6]); neuesterVerlauf = Math.min(neuesterVerlauf, a); aeltesterVerlauf = Math.max(aeltesterVerlauf, a); }
-    }
-  }
-  // Live-Punkte, wo es keinen Verlauf vom ESP32 gibt (neuer als der letzte oder älter als der erste Verlaufspunkt)
-  for (const [t, v] of liveReihe) {
-    const a = (jetzt - t) / 1000;
-    if (a >= 0 && a < span && (a < neuesterVerlauf - 1 || a > aeltesterVerlauf + 200)) punkte.push([a, v, 120]);
-  }
-  if (frisch && S && S.sensorOk) punkte.push([0, S.moisture, 120]);
-  punkte.sort((p, q) => q[0] - p[0]);
-
-  // Schwellen
-  if (S) {
-    g.setLineDash([5, 4]); g.lineWidth = 1.5;
-    g.strokeStyle = '#c4543a'; g.beginPath(); g.moveTo(L, Y(S.start)); g.lineTo(L + pw, Y(S.start)); g.stroke();
-    g.strokeStyle = '#2f78c4'; g.beginPath(); g.moveTo(L, Y(S.stop)); g.lineTo(L + pw, Y(S.stop)); g.stroke();
-    g.setLineDash([]);
-  }
-  // Kurve: Punkte verbinden; bei Lücken (z. B. ESP32 war aus) neu ansetzen
-  g.strokeStyle = '#2f8f5b'; g.lineWidth = 2.5; g.lineJoin = 'round'; g.beginPath();
-  let vorher = null;
-  for (const p of punkte) {
-    const x = X(p[0]), y = Y(p[1]);
-    if (vorher && vorher[0] - p[0] <= Math.max(vorher[2], p[2]) + 60) g.lineTo(x, y); else g.moveTo(x, y);
-    vorher = p;
-  }
-  g.stroke();
-  // einzelne Punkte sichtbar machen
-  g.fillStyle = '#2f8f5b';
-  if (punkte.length === 1) { g.beginPath(); g.arc(X(punkte[0][0]), Y(punkte[0][1]), 3, 0, 7); g.fill(); }
-  if (frisch && S && S.sensorOk) { g.beginPath(); g.arc(X(0), Y(S.moisture), 4, 0, 7); g.fill(); }
-  g.restore();
-  if (!punkte.length) {
-    g.fillStyle = '#6b7a70';
-    g.fillText(espOnline ? 'Noch keine Messwerte – die Linie beginnt in einigen Sekunden' : 'Keine Messwerte – ESP32 ist offline', L + pw / 2, T + ph / 2);
-  }
-};
-setInterval(drawChart, 30000);
-drawChart();
-</script>
